@@ -32,7 +32,7 @@ export interface SchemaQueryResult {
     runtime_options: number;
     classes: number;
   };
-  build_options?: Array<BuildOptionSchema & { locked: boolean }>;
+  build_options?: Array<BuildOptionSchema & { locked: boolean; approx_wasm_bytes?: number | null }>;
   runtime_options?: RuntimeOptionSchema[];
   classes?: ClassDetail[];
   matched_class_count?: number;
@@ -196,6 +196,14 @@ export function queryMasterSchema(
       .map((opt) => ({
         ...opt,
         locked: opt.omitting === 'locked',
+        ...(opt.build_options_size !== undefined
+          ? {
+              approx_wasm_bytes:
+                typeof opt.build_options_size === 'number'
+                  ? Math.round(opt.build_options_size * 1024)
+                  : null,
+            }
+          : {}),
       }));
     result.build_options = filteredBuildOpts;
   }

@@ -51,15 +51,16 @@ export function createPiciBuildServer(options: CreateServerOptions = {}): PiciBu
         'PiciBuild (Godot Web Optimizer) MCP Server.',
         'CORE PRINCIPLE — Search First, Compile Second:',
         '1. Call analyze_godot_project (0 credits, local) to inspect the Godot project.',
-        '2. Call search_templates with mode="compatible" (0 credits, instant) to find the smallest compatible pre-compiled template.',
-        '3. Only call submit_build (10 credits, 2-10+ min) if no compatible cached template fits or the user explicitly wants a tighter custom strip.',
-        '4. Always confirm with the user before spending credits (10 credits for unowned template download or new compilation; 0 credits for already-owned redownload).',
+        '2. Use validate_config and estimate_build_size (0 credits) when customizing build_options or disabled_classes.',
+        '3. Call search_templates with mode="compatible" (0 credits, instant) to find the smallest compatible pre-compiled template (check owned: true/false; use diff_templates to compare trade-offs).',
+        '4. Only call submit_build (10 credits, 2-10+ min) if no compatible cached template fits or the user explicitly wants a tighter custom strip.',
+        '5. Always confirm with the user before spending credits (10 credits for unowned template download or new compilation; 0 credits for already-owned redownload).',
       ].join('\n'),
     },
   );
 
   registerDiscoveryTools(server, { apiClient, schemaCache, apiKey: config.apiKey });
-  registerAnalyzerTools(server, { schemaCache, apiKey: config.apiKey });
+  registerAnalyzerTools(server, { apiClient, schemaCache, apiKey: config.apiKey });
   registerCatalogTools(server, { apiClient, schemaCache, apiKey: config.apiKey });
   registerBuildTools(server, { apiClient, schemaCache, apiKey: config.apiKey, sleep: options.sleep });
   registerDownloadTools(server, { apiClient, config });
