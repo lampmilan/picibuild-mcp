@@ -243,6 +243,9 @@ export class PiciBuildApiClient {
     if (params.max_zip_bytes !== undefined) {
       query.set('max_zip_bytes', String(params.max_zip_bytes));
     }
+    if (params.owned_only !== undefined) {
+      query.set('owned_only', String(params.owned_only));
+    }
     if (params.sort !== undefined) query.set('sort', params.sort);
     if (params.limit !== undefined) query.set('limit', String(params.limit));
     for (const opt of params.require_option ?? []) query.append('require_option', opt);

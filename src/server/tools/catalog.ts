@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { diffTemplates } from '../../analyzer/template-diff.js';
 import type { PiciBuildApiClient } from '../../client/api-client.js';
 import type { SchemaCache } from '../../client/schema-cache.js';
 import { errorToolResult, formatBytes, jsonToolResult } from '../tool-helpers.js';
@@ -58,6 +59,10 @@ export function registerCatalogTools(server: McpServer, deps: CatalogDeps): void
           .describe('Max matches to return (1-25, default 5).'),
         max_wasm_bytes: z.number().int().min(0).optional().describe('Optional upper bound on WASM size in bytes.'),
         max_zip_bytes: z.number().int().min(0).optional().describe('Optional upper bound on ZIP size in bytes.'),
+        owned_only: z
+          .boolean()
+          .optional()
+          .describe('If true, only return templates you already own (0 credits to download).'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
@@ -73,6 +78,7 @@ export function registerCatalogTools(server: McpServer, deps: CatalogDeps): void
           limit: args.limit,
           max_wasm_bytes: args.max_wasm_bytes,
           max_zip_bytes: args.max_zip_bytes,
+          owned_only: args.owned_only,
         });
 
         const enrichedMatches = (response.matches ?? []).map((m) => ({
@@ -112,6 +118,10 @@ export function registerCatalogTools(server: McpServer, deps: CatalogDeps): void
         require_class: z.array(z.string()).optional(),
         max_wasm_bytes: z.number().int().min(0).optional(),
         max_zip_bytes: z.number().int().min(0).optional(),
+        owned_only: z
+          .boolean()
+          .optional()
+          .describe('If true, only list templates you already own (0 credits to download).'),
         sort: z.enum(['wasm_size_bytes', 'zip_size_bytes', 'created_at']).optional().default('wasm_size_bytes'),
         limit: z.number().int().min(1).max(100).optional().default(20),
       },
@@ -120,7 +130,16 @@ export function registerCatalogTools(server: McpServer, deps: CatalogDeps): void
     async (args) => {
       try {
         const res = await deps.apiClient.browseTemplates(args);
-        return jsonToolResult({ ...res, credit_cost: 0 });
+        const enrichedTemplates = (res.templates ?? []).map((t) => ({
+          ...t,
+          wasm_size_human: formatBytes(t.wasm_size_bytes),
+          zip_size_human: formatBytes(t.zip_size_bytes),
+        }));
+        return jsonToolResult({
+          ...res,
+          ...(res.templates !== undefined ? { templates: enrichedTemplates } : {}),
+          credit_cost: 0,
+        });
       } catch (err) {
         return errorToolResult(err, deps.apiKey);
       }
@@ -148,6 +167,60 @@ export function registerCatalogTools(server: McpServer, deps: CatalogDeps): void
           ...detail,
           wasm_size_human: formatBytes(detail.wasm_size_bytes),
           zip_size_human: formatBytes(detail.zip_size_bytes),
+          credit_cost: 0,
+        });
+      } catch (err) {
+        return errorToolResult(err, deps.apiKey);
+      }
+    },
+  );
+
+  server.registerTool(
+    'diff_templates',
+    {
+      title: 'Compare Two Cached Templates (Free)',
+      description:
+        'Compute a compact diff between two cached templates (size deltas, changed build_options with ui_inverted awareness, changed runtime_options, and newly disabled/enabled classes). Avoids fetching and manually diffing 69-flag JSON objects. Read-only, 0 credits.',
+      inputSchema: {
+        from_template_id: z
+          .string()
+          .min(1)
+          .describe('Baseline template_id (<schema_id>__<64-hex>) or 64-char hex build_id.'),
+        to_template_id: z
+          .string()
+          .min(1)
+          .describe('Target template_id (<schema_id>__<64-hex>) or 64-char hex build_id.'),
+        changes_only: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe('If true (default), return only options that differ between the two templates.'),
+        max_classes: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .default(50)
+          .describe('Max class names per diff list before truncating (default 50).'),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) => {
+      try {
+        const [fromTpl, toTpl] = await Promise.all([
+          deps.apiClient.getTemplate(args.from_template_id),
+          deps.apiClient.getTemplate(args.to_template_id),
+        ]);
+        const schemaId =
+          toTpl.schema_id ?? fromTpl.schema_id ?? (await deps.schemaCache.resolveDefaultSchemaId());
+        const { schema } = await deps.schemaCache.getSchema(schemaId);
+        const diff = diffTemplates(schema, fromTpl, toTpl, {
+          changesOnly: args.changes_only,
+          maxClasses: args.max_classes,
+        });
+        return jsonToolResult({
+          ...diff,
           credit_cost: 0,
         });
       } catch (err) {

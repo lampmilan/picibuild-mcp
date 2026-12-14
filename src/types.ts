@@ -36,6 +36,7 @@ export interface BuildOptionSchema {
   omitting?: 'show' | 'advanced' | 'hide' | 'locked' | string;
   ui_inverted?: boolean;
   build_dependencies?: Record<string, boolean>;
+  build_options_size?: number | null;
 }
 
 export interface RuntimeOptionSchema {
@@ -67,6 +68,10 @@ export interface MasterSchema {
   runtime_options?: RuntimeOptionSchema[];
   class_count: number;
   classes: ClassSchema[];
+  baseline_wasm_kb?: number | null;
+  default_wasm_kb?: number | null;
+  baseline_wasm_bytes?: number | null;
+  default_wasm_size_bytes?: number | null;
 }
 
 export interface CreditPricing {
@@ -98,6 +103,7 @@ export interface SearchTemplatesRequest {
   limit?: number;
   max_wasm_bytes?: number;
   max_zip_bytes?: number;
+  owned_only?: boolean;
 }
 
 export interface TemplateSearchMatch {
@@ -110,6 +116,9 @@ export interface TemplateSearchMatch {
   extra_enabled_options?: string[];
   extra_enabled_classes?: string[];
   runtime_options?: RuntimeOptions;
+  owned?: boolean;
+  download_cost_credits?: number;
+  aliases?: string[];
   [key: string]: unknown;
 }
 
@@ -132,6 +141,7 @@ export interface BrowseTemplatesParams {
   require_class?: string[];
   max_wasm_bytes?: number;
   max_zip_bytes?: number;
+  owned_only?: boolean;
   sort?: string;
   limit?: number;
 }
@@ -152,6 +162,9 @@ export interface TemplateDetail {
   build_options?: Record<string, boolean>;
   disabled_classes?: string[];
   runtime_options?: RuntimeOptions;
+  owned?: boolean;
+  download_cost_credits?: number;
+  aliases?: string[];
   [key: string]: unknown;
 }
 
@@ -160,6 +173,9 @@ export interface SubmitBuildRequest {
   build_options?: Record<string, boolean>;
   disabled_classes?: string[];
   runtime_options?: RuntimeOptions;
+  alias?: string;
+  project_ids?: string[];
+  notes?: string;
 }
 
 export interface BuildStatusResponse {
@@ -167,11 +183,20 @@ export interface BuildStatusResponse {
   template_id?: string;
   schema_id?: string;
   status: 'queued' | 'dispatching' | 'compiling' | 'verifying' | 'completed' | 'failed' | 'cancelled' | string;
+  stage?: string;
+  elapsed_seconds?: number;
+  progress_pct?: number;
+  created_at?: string;
+  started_at?: string | null;
+  completed_at?: string | null;
   cache_hit?: boolean;
   wasm_size_bytes?: number | null;
   zip_size_bytes?: number | null;
   error?: string | null;
   error_category?: string | null;
+  error_tail?: string | null;
+  failed_stage?: string | null;
+  compilation_duration_seconds?: number | null;
   credits_charged?: number;
   [key: string]: unknown;
 }

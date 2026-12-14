@@ -65,6 +65,21 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
           .optional()
           .describe('List of Godot class names to strip from the build.'),
         runtime_options: runtimeOptionsSchema.optional(),
+        alias: z
+          .string()
+          .min(1)
+          .max(120)
+          .optional()
+          .describe('Optional human-readable dashboard alias for this build (MCP builds also appear on your dashboard automatically).'),
+        project_ids: z
+          .array(z.string())
+          .optional()
+          .describe('Optional list of PiciBuild project_ids to link this build to on your dashboard.'),
+        notes: z
+          .string()
+          .max(2000)
+          .optional()
+          .describe('Optional notes to attach to the dashboard build alias.'),
         confirm_credit_spend: z
           .boolean()
           .optional()
@@ -80,6 +95,9 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
           build_options: args.build_options,
           disabled_classes: args.disabled_classes,
           runtime_options: args.runtime_options,
+          alias: args.alias,
+          project_ids: args.project_ids,
+          notes: args.notes,
         });
 
         const isCacheHit = statusCode === 200 || build.cache_hit === true;
@@ -91,7 +109,7 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
           zip_size_human: formatBytes(build.zip_size_bytes),
           credit_note: isCacheHit
             ? 'Cache hit (200): 0 credits charged on submit. Download is 0 credits if already owned, or 10 credits for first-time download (grants permanent ownership).'
-            : 'Compilation queued (202): 10 credits debited (auto-refunded on failure or cancellation; grants permanent ownership on completion). Use wait_for_build to monitor progress.',
+            : 'Compilation queued (202): 10 credits debited (auto-refunded on failure or cancellation; grants permanent ownership on completion and appears on your PiciBuild dashboard).',
           next_step: isCacheHit
             ? `Call download_template with build_id="${build.build_id}".`
             : `Call wait_for_build with build_id="${build.build_id}".`,
@@ -136,7 +154,7 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
     {
       title: 'Wait for Build Completion (Free)',
       description:
-        'Poll GET /v1/builds/{build_id} until the build reaches "completed", "failed", or "cancelled" (or timeout_seconds elapses, default 900s). Uses polite backoff (5s -> 10s -> 15s cap), honors 429 Retry-After headers, and emits MCP progress notifications when supported by the client. Read-only, 0 credits.',
+        'Poll GET /v1/builds/{build_id} until the build reaches "completed", "failed", or "cancelled" (or timeout_seconds elapses, default 90s to avoid MCP client timeouts). Returns clean { status, timed_out: true, waited_seconds } on timeout so you can poll again. Uses polite backoff (5s -> 10s -> 15s cap), honors 429 Retry-After headers, and emits MCP progress notifications. Read-only, 0 credits.',
       inputSchema: {
         build_id: z.string().min(1).describe('64-character hex build_id to monitor.'),
         timeout_seconds: z
@@ -145,14 +163,15 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
           .min(5)
           .max(3600)
           .optional()
-          .default(900)
-          .describe('Maximum time to wait in seconds (default 900).'),
+          .default(90)
+          .describe('Maximum time to wait in seconds (default 90 to stay within MCP client timeouts).'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
     async (args, extra) => {
       try {
-        const deadlineMs = Date.now() + args.timeout_seconds * 1000;
+        const waitStartMs = Date.now();
+        const deadlineMs = waitStartMs + args.timeout_seconds * 1000;
         const progressToken = extra._meta?.progressToken;
         const intervalsMs = [5_000, 10_000, 15_000];
         let attempt = 0;
@@ -164,7 +183,10 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
 
           try {
             const status = await deps.apiClient.getBuildStatus(args.build_id);
-            const pct = STATUS_PROGRESS[status.status] ?? 50;
+            const pct = status.progress_pct ?? STATUS_PROGRESS[status.status] ?? 50;
+            const stageLabel = status.stage ?? status.status;
+            const elapsedLabel =
+              status.elapsed_seconds !== undefined ? ` (${status.elapsed_seconds}s)` : '';
 
             if (progressToken !== undefined) {
               try {
@@ -174,7 +196,7 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
                     progressToken,
                     progress: pct,
                     total: 100,
-                    message: `Build ${args.build_id.slice(0, 12)}... status: ${status.status}`,
+                    message: `Build ${args.build_id.slice(0, 12)}... stage: ${stageLabel}${elapsedLabel}`,
                   },
                 });
               } catch {
@@ -192,6 +214,7 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
                 wasm_size_human: formatBytes(status.wasm_size_bytes),
                 zip_size_human: formatBytes(status.zip_size_bytes),
                 timed_out: false,
+                waited_seconds: Math.max(0, Math.round((Date.now() - waitStartMs) / 1000)),
                 credit_cost: 0,
               });
             }
@@ -201,7 +224,9 @@ export function registerBuildTools(server: McpServer, deps: BuildsDeps): void {
               return jsonToolResult({
                 ...status,
                 timed_out: true,
-                message: `Timed out after ${args.timeout_seconds}s while build was still "${status.status}". Call get_build_status or wait_for_build again to continue monitoring.`,
+                waited_seconds: Math.max(0, Math.round((Date.now() - waitStartMs) / 1000)),
+                next_poll_hint_seconds: 15,
+                message: `Timed out after ${args.timeout_seconds}s while build was still "${stageLabel}". Call get_build_status or wait_for_build again to continue monitoring.`,
                 credit_cost: 0,
               });
             }
